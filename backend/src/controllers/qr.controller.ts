@@ -1,6 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import QRCode from 'qrcode';
-import { config } from '../config';
+import QRCode, { QRCodeErrorCorrectionLevel, QRCodeToStringOptions, QRCodeToBufferOptions } from 'qrcode';
 import db from '../services/database.service';
 import redisService from '../services/redis.service';
 import logger from '../utils/logger';
@@ -16,10 +15,9 @@ export async function generateQRCode(req: Request, res: Response, next: NextFunc
     const darkColor = (req.query.dark as string) || '#6C3CE1';
     const lightColor = (req.query.light as string) || '#FFFFFF';
 
-    const validLevels = ['L', 'M', 'Q', 'H'];
-    const ecLevel = validLevels.includes(errorCorrection) ? errorCorrection : 'H';
+    const ecLevel: QRCodeErrorCorrectionLevel = ['L', 'M', 'Q', 'H'].includes(errorCorrection) ? (errorCorrection as QRCodeErrorCorrectionLevel) : 'H';
 
-    const cacheKey = `qr:${shortCode}:${size}:${ecLevel}:${format}`;
+    const cacheKey = `qr:${shortCode}:${size}:${margin}:${ecLevel}:${format}:${darkColor}:${lightColor}`;
     const cached = await redisService.get(cacheKey);
     if (cached) {
       if (format === 'svg') {
@@ -47,13 +45,14 @@ export async function generateQRCode(req: Request, res: Response, next: NextFunc
     const shortUrl = `${generateShortUrl(shortCode)}?qr=1`;
 
     if (format === 'svg') {
-      const svg = await QRCode.toString(shortUrl, {
+      const svgOpts: QRCodeToStringOptions = {
         width: size,
         margin,
         errorCorrectionLevel: ecLevel,
         type: 'svg',
         color: { dark: darkColor, light: lightColor },
-      });
+      };
+      const svg = await QRCode.toString(shortUrl, svgOpts);
       await redisService.set(cacheKey, svg, 30 * 24 * 60 * 60);
       res.setHeader('Content-Type', 'image/svg+xml');
       res.setHeader('Cache-Control', 'public, max-age=2592000');
@@ -61,13 +60,13 @@ export async function generateQRCode(req: Request, res: Response, next: NextFunc
       return;
     }
 
-    const qrBuffer = await QRCode.toBuffer(shortUrl, {
+    const bufferOpts: QRCodeToBufferOptions = {
       width: size,
       margin,
       errorCorrectionLevel: ecLevel,
       color: { dark: darkColor, light: lightColor },
-      rendererOpts: { quality: 0.95 },
-    });
+    };
+    const qrBuffer = await QRCode.toBuffer(shortUrl, bufferOpts);
 
     await redisService.set(cacheKey, qrBuffer.toString('base64'), 30 * 24 * 60 * 60);
 
@@ -94,12 +93,13 @@ export async function getQRData(req: Request, res: Response, next: NextFunction)
     }
 
     const shortUrl = `${generateShortUrl(shortCode)}?qr=1`;
-    const qrBuffer = await QRCode.toBuffer(shortUrl, {
+    const qrBufferOpts: QRCodeToBufferOptions = {
       width: 300,
       margin: 2,
       errorCorrectionLevel: 'H',
       color: { dark: '#6C3CE1', light: '#FFFFFF' },
-    });
+    };
+    const qrBuffer = await QRCode.toBuffer(shortUrl, qrBufferOpts);
 
     const qrDataURL = `data:image/png;base64,${qrBuffer.toString('base64')}`;
 
@@ -163,12 +163,13 @@ export async function bulkQRData(req: Request, res: Response, next: NextFunction
       shortCodes.map(async (shortCode: string) => {
         try {
           const shortUrl = `${generateShortUrl(shortCode)}?qr=1`;
-          const qrBuffer = await QRCode.toBuffer(shortUrl, {
+          const bulkOpts: QRCodeToBufferOptions = {
             width: 300,
             margin: 2,
             errorCorrectionLevel: 'H',
             color: { dark: '#6C3CE1', light: '#FFFFFF' },
-          });
+          };
+          const qrBuffer = await QRCode.toBuffer(shortUrl, bulkOpts);
           return {
             shortCode,
             shortUrl,
